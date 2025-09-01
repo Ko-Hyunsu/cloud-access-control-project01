@@ -1,0 +1,493 @@
+{% extends "base.html" %}
+
+{% block title %}Zero Trust 세션 모니터링{% endblock %}
+
+{% block content %}
+<div class="container">
+    <h2>🛡️ Zero Trust 세션 모니터링</h2>
+    
+    <!-- 통계 및 최근 요청 섹션 -->
+    <div style="display: grid; grid-template-columns: 0.53fr 1.47fr; gap: 20px; margin: 24px auto;">
+        <!-- 왼쪽: 시스템 통계 및 위험도 분포 -->
+        <div class="card" style="margin: 0;">
+            <h3>📊 시스템 통계</h3>
+            <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0;">
+                <div style="text-align: center; padding: 10px; background: #f8f9fa; border-radius: 6px; aspect-ratio: 1; display: flex; flex-direction: column; justify-content: center;">
+                    <h4 style="font-size: 0.9em; margin: 0 0 5px 0;">🟢 활성 세션</h4>
+                    <div style="font-size: 1.3em; font-weight: bold; color: #28a745;">{{ active_sessions_count }}</div>
+                </div>
+                <div style="text-align: center; padding: 10px; background: #f8f9fa; border-radius: 6px; aspect-ratio: 1; display: flex; flex-direction: column; justify-content: center;">
+                    <h4 style="font-size: 0.9em; margin: 0 0 5px 0;">🟠 조기 종료</h4>
+                    <div style="font-size: 1.3em; font-weight: bold; color: #fd7e14;">{{ terminated_sessions|length }}</div>
+                </div>
+                <div style="text-align: center; padding: 10px; background: #f8f9fa; border-radius: 6px; aspect-ratio: 1; display: flex; flex-direction: column; justify-content: center;">
+                    <h4 style="font-size: 0.9em; margin: 0 0 5px 0;">🔴 거절된 세션</h4>
+                    <div style="font-size: 1.3em; font-weight: bold; color: #dc3545;">{{ denied_sessions|length }}</div>
+                </div>
+                <div style="text-align: center; padding: 10px; background: #f8f9fa; border-radius: 6px; aspect-ratio: 1; display: flex; flex-direction: column; justify-content: center;">
+                    <h4 style="font-size: 0.9em; margin: 0 0 5px 0;">⏰ 만료된 세션</h4>
+                    <div style="font-size: 1.3em; font-weight: bold; color: #6c757d;">{{ expired_sessions_count }}</div>
+                </div>
+            </div>
+            
+            <!-- 위험도별 세션 분포 -->
+            <div style="margin-top: 12px;">
+                <h4 style="font-size: 1em; margin: 0 0 8px 0;">🎯 위험도별 세션 분포</h4>
+                <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0;">
+                    <div style="text-align: center; padding: 8px; background: #d4edda; border-radius: 4px; aspect-ratio: 1; display: flex; flex-direction: column; justify-content: center;">
+                        <h5 style="font-size: 0.8em; margin: 0 0 3px 0;">🟢 LOW</h5>
+                        <div style="font-size: 1.1em; font-weight: bold; color: #155724;">{{ low_risk_sessions }}</div>
+                    </div>
+                    <div style="text-align: center; padding: 8px; background: #fff3cd; border-radius: 4px; aspect-ratio: 1; display: flex; flex-direction: column; justify-content: center;">
+                        <h5 style="font-size: 0.8em; margin: 0 0 3px 0;">🟡 MEDIUM</h5>
+                        <div style="font-size: 1.1em; font-weight: bold; color: #856404;">{{ medium_risk_sessions }}</div>
+                    </div>
+                    <div style="text-align: center; padding: 8px; background: #f8d7da; border-radius: 4px; aspect-ratio: 1; display: flex; flex-direction: column; justify-content: center;">
+                        <h5 style="font-size: 0.8em; margin: 0 0 3px 0;">🟠 HIGH</h5>
+                        <div style="font-size: 1.1em; font-weight: bold; color: #721c24;">{{ high_risk_sessions }}</div>
+                    </div>
+                    <div style="text-align: center; padding: 8px; background: #e6d7f3; border-radius: 4px; aspect-ratio: 1; display: flex; flex-direction: column; justify-content: center;">
+                        <h5 style="font-size: 0.8em; margin: 0 0 3px 0;">🟣 CRITICAL</h5>
+                        <div style="font-size: 1.1em; font-weight: bold; color: #6f42c1;">{{ critical_risk_sessions }}</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- 오른쪽: 최근 요청 5개 -->
+        <div class="card" style="margin: 0;">
+            <h3>📋 최근 요청 (최신 5개)</h3>
+            {% if recent_requests %}
+            <div style="height: 350px; overflow-y: auto;">
+                {% for request in recent_requests %}
+                <div style="border: 1px solid #dee2e6; border-radius: 8px; padding: 6px; margin-bottom: 6px; background: #f8f9fa;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                        <div style="font-family: monospace; font-size: 0.85em; color: #6c757d;">
+                            {{ request.get('session_id', 'N/A')[:12] if request.get('session_id') else 'N/A' }}...
+                        </div>
+                        <span class="chip"
+                            style="
+                                display: inline-block;
+                                padding: 3px 8px;
+                                border-radius: 12px;
+                                font-size: 0.75em;
+                                font-weight: 600;
+                                min-width: 60px;
+                                text-align: center;
+                                {% if request.get('risk_level', '')|upper == 'LOW' %}
+                                    background: #d4edda; color: #155724;
+                                {% elif request.get('risk_level', '')|upper == 'MEDIUM' %}
+                                    background: #fff3cd; color: #856404;
+                                {% elif request.get('risk_level', '')|upper == 'HIGH' %}
+                                    background: #f8d7da; color: #721c24;
+                                {% elif request.get('risk_level', '')|upper == 'CRITICAL' %}
+                                    background: #e6d7f3; color: #6f42c1;
+                                {% else %}
+                                    background: #e9ecef; color: #495057;
+                                {% endif %}
+                            ">
+                            {{ request.get('risk_level', 'N/A') }}
+                        </span>
+                    </div>
+                    <div style="font-size: 0.9em; margin-bottom: 3px;">
+                        <strong>사용자:</strong> {{ request.get('user_id', 'N/A')[:8] if request.get('user_id') else 'N/A' }}...
+                    </div>
+                    <div style="font-size: 0.85em; color: #6c757d; line-height: 1.2;">
+                        <strong>사유:</strong> {{ request.get('reason', '사용자 입력 없음')[:50] }}{% if request.get('reason', '')|length > 50 %}...{% endif %}
+                    </div>
+                    <div style="font-size: 0.8em; color: #adb5bd; margin-top: 3px;">
+                        {{ request.get('created_at', 'N/A')|string|replace('+09:00', '') if request.get('created_at') else 'N/A' }}
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <div style="text-align: center; padding: 40px; color: #6c757d;">
+                <div style="font-size: 2em; margin-bottom: 10px;">📭</div>
+                <div>최근 요청이 없습니다</div>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- 활성 세션 테이블 -->
+    <div class="card">
+        <h3>🔄 활성 Zero Trust 세션 (DynamoDB)</h3>
+        {% if active_sessions %}
+        <div class="table-responsive">
+            <table class="table" style="font-size: 0.9em;">
+                <thead>
+                    <tr style="background-color: #f8f9fa;">
+                        <th style="width: 12%; text-align: center; padding: 12px 8px;">세션 ID</th>
+                        <th style="width: 10%; text-align: center; padding: 12px 8px;">사용자</th>
+                        <th style="width: 8%; text-align: center; padding: 12px 8px;">리소스</th>
+                        <th style="width: 12%; text-align: center; padding: 12px 8px;">위험도</th>
+                        <th style="width: 6%; text-align: center; padding: 12px 8px;">TTL</th>
+                        <th style="width: 10%; text-align: center; padding: 12px 8px;">생성 시간</th>
+                        <th style="width: 10%; text-align: center; padding: 12px 8px;">만료 시간</th>
+                        <th style="width: 8%; text-align: center; padding: 12px 8px;">IP 주소</th>
+                        <th style="width: 14%; text-align: center; padding: 12px 8px;">요청 사유</th>
+                        <th style="width: 6%; text-align: center; padding: 12px 8px;">상태</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for session in active_sessions %}
+                    <tr style="border-bottom: 1px solid #dee2e6;">
+                        <td style="text-align: center; padding: 10px 8px; font-family: monospace; color: #6c757d; font-size: 0.85em;">
+                            {{ session.get('session_id', 'N/A')[:16] if session.get('session_id') else 'N/A' }}...
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-weight: 500;">
+                            {{ session.get('user_id', 'N/A')[:8] if session.get('user_id') else 'N/A' }}...
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-weight: 500;">
+                            {{ session.get('resource', 'N/A') }}
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px;">
+                            <span class="chip 
+                                {% if session.get('risk_level', '')|upper == 'LOW' %}승인
+                                {% elif session.get('risk_level', '')|upper == 'MEDIUM' %}pending
+                                {% elif session.get('risk_level', '')|upper == 'HIGH' %}거절
+                                {% elif session.get('risk_level', '')|upper == 'CRITICAL' %}거절
+                                {% else %}pending{% endif %}"
+                                style="
+                                    display: inline-block;
+                                    padding: 4px 8px;
+                                    border-radius: 12px;
+                                    font-size: 0.8em;
+                                    font-weight: 600;
+                                    min-width: 80px;
+                                    {% if session.get('risk_level', '')|upper == 'LOW' %}background-color: #d4edda; color: #155724;
+                                    {% elif session.get('risk_level', '')|upper == 'MEDIUM' %}background-color: #fff3cd; color: #856404;
+                                    {% elif session.get('risk_level', '')|upper == 'HIGH' %}background-color: #f8d7da; color: #721c24;
+                                    {% elif session.get('risk_level', '')|upper == 'CRITICAL' %}background-color: #e6d7f3; color: #6f42c1;
+                                    {% endif %}">
+                                {{ session.get('risk_level', 'N/A') }} ({{ session.get('current_risk_score', 'N/A') }}/100)
+                                {% if session.get('risk_components', {}).get('keyword_analysis') %}
+                                <br><small style="color: #666; font-size: 0.7em;">
+                                    🔍 키워드: {{ session.get('risk_components', {}).get('keyword_analysis', {}).get('keyword_risk_score', 'N/A') }}점
+                                    ({{ session.get('risk_components', {}).get('keyword_analysis', {}).get('keyword_count', 0) }}개 매칭)
+                                </small>
+                                {% endif %}
+                            </span>
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-weight: 600; color: #495057;">
+                            {{ session.get('ttl_minutes', 'N/A') }}분
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-family: monospace; color: #495057;">
+                            {{ session.get('created_at', '').strftime('%m-%d %H:%M') if session.get('created_at') else 'N/A' }}
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-family: monospace; color: #495057;">
+                            {{ session.get('expires_at', '').strftime('%m-%d %H:%M') if session.get('expires_at') else 'N/A' }}
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-family: monospace; color: #6c757d;">
+                            {{ session.get('source_ip', 'N/A') }}
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-size: 0.85em; color: #495057; max-width: 150px; word-wrap: break-word;">
+                            {{ session.get('reason', 'N/A') }}
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px;">
+                            <span class="chip 승인" style="display: inline-block; padding: 4px 8px; border-radius: 12px; font-size: 0.8em; font-weight: 600; background-color: #d4edda; color: #155724;">
+                                🟢 활성
+                            </span>
+                            <br>
+                            <small style="color: #666; font-size: 0.8em;">
+                                {% if session.get('grant_id') %}
+                                <form method="post" action="{{ url_for('extend_grant') }}" style="display: inline;">
+                                    <input type="hidden" name="grant_id" value="{{ session.get('grant_id') }}">
+                                    <button type="submit" style="background: #2196F3; color: white; border: none; padding: 2px 6px; border-radius: 3px; cursor: pointer; font-size: 0.7em;"
+                                            onclick="return confirm('세션을 연장하시겠습니까?')">
+                                        연장
+                                    </button>
+                                </form>
+                                {% endif %}
+                            </small>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div style="text-align: center; color: #6b7280; padding: 40px;">
+            <p>현재 활성화된 Zero Trust 세션이 없습니다.</p>
+            <p style="font-size: 0.9em; margin-top: 10px;">권한 요청을 통해 새로운 세션을 생성해보세요.</p>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- 비활성화된 세션 테이블 -->
+    {% if terminated_sessions or denied_sessions %}
+    <div class="card">
+        <h3>⏹️ 비활성화된 Zero Trust 세션</h3>
+        
+        {% if terminated_sessions %}
+        <h4>🟠 조기 종료된 세션 ({{ terminated_sessions|length }}개)</h4>
+        <div class="table-responsive">
+            <table class="table" style="font-size: 0.9em;">
+                <thead>
+                    <tr style="background-color: #f8f9fa;">
+                        <th style="width: 15%; text-align: center; padding: 12px 8px;">세션 ID</th>
+                        <th style="width: 12%; text-align: center; padding: 12px 8px;">사용자</th>
+                        <th style="width: 10%; text-align: center; padding: 12px 8px;">리소스</th>
+                        <th style="width: 15%; text-align: center; padding: 12px 8px;">위험도</th>
+                        <th style="width: 12%; text-align: center; padding: 12px 8px;">생성 시간</th>
+                        <th style="width: 12%; text-align: center; padding: 12px 8px;">종료 시간</th>
+                        <th style="width: 12%; text-align: center; padding: 12px 8px;">요청 사유</th>
+                        <th style="width: 12%; text-align: center; padding: 12px 8px;">상태</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for session in terminated_sessions %}
+                    <tr style="border-bottom: 1px solid #dee2e6;">
+                        <td style="text-align: center; padding: 10px 8px; font-family: monospace; color: #6c757d; font-size: 0.85em;">
+                            {{ session.get('session_id', 'N/A')[:16] if session.get('session_id') else 'N/A' }}...
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-weight: 500;">
+                            {{ session.get('user_id', 'N/A')[:8] if session.get('user_id') else 'N/A' }}...
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-weight: 500;">
+                            {{ session.get('resource', 'N/A') }}
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px;">
+                            <span class="chip pending"
+                                style="
+                                    display: inline-block;
+                                    padding: 4px 8px;
+                                    border-radius: 12px;
+                                    font-size: 0.8em;
+                                    font-weight: 600;
+                                    min-width: 80px;
+                                    {% if session.get('risk_level', '')|upper == 'LOW' %}background-color: #d4edda; color: #155724;
+                                    {% elif session.get('risk_level', '')|upper == 'MEDIUM' %}background-color: #fff3cd; color: #856404;
+                                    {% elif session.get('risk_level', '')|upper == 'HIGH' %}background-color: #f8d7da; color: #721c24;
+                                    {% elif session.get('risk_level', '')|upper == 'CRITICAL' %}background-color: #e6d7f3; color: #6f42c1;
+                                    {% else %}background-color: #e9ecef; color: #495057;{% endif %}">
+                                {{ session.get('risk_level', 'N/A') }} ({{ session.get('current_risk_score', 'N/A') }}/100)
+                                {% if session.get('risk_components', {}).get('keyword_analysis') %}
+                                <br><small style="color: #666; font-size: 0.7em;">
+                                    🔍 키워드: {{ session.get('risk_components', {}).get('keyword_analysis', {}).get('keyword_risk_score', 'N/A') }}점
+                                    ({{ session.get('risk_components', {}).get('keyword_analysis', {}).get('keyword_count', 0) }}개 매칭)
+                                </small>
+                                {% endif %}
+                            </span>
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-family: monospace; color: #495057;">
+                            {{ session.get('created_at', '').strftime('%m-%d %H:%M') if session.get('created_at') else 'N/A' }}
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-family: monospace; color: #495057;">
+                            {% if session.get('terminated_at') %}
+                                {% if session.get('terminated_at') is string %}
+                                    {{ session.get('terminated_at')[:16] if session.get('terminated_at') else 'N/A' }}
+                                {% else %}
+                                    {{ session.get('terminated_at').strftime('%m-%d %H:%M') }}
+                                {% endif %}
+                            {% else %}
+                                N/A
+                            {% endif %}
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-size: 0.85em; color: #495057; max-width: 150px; word-wrap: break-word;">
+                            {{ session.get('reason', 'N/A') }}
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px;">
+                            <span class="chip 거절" style="display: inline-block; padding: 4px 8px; border-radius: 12px; font-size: 0.8em; font-weight: 600; background-color: #fff3cd; color: #856404;">
+                                🟠 조기 종료
+                            </span>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+        
+        {% if denied_sessions %}
+        <h4>🔴 거절된 세션 ({{ denied_sessions|length }}개)</h4>
+        <div class="table-responsive">
+            <table class="table" style="font-size: 0.9em;">
+                <thead>
+                    <tr style="background-color: #f8f9fa;">
+                        <th style="width: 15%; text-align: center; padding: 12px 8px;">세션 ID</th>
+                        <th style="width: 12%; text-align: center; padding: 12px 8px;">사용자</th>
+                        <th style="width: 10%; text-align: center; padding: 12px 8px;">리소스</th>
+                        <th style="width: 15%; text-align: center; padding: 12px 8px;">위험도</th>
+                        <th style="width: 12%; text-align: center; padding: 12px 8px;">생성 시간</th>
+                        <th style="width: 12%; text-align: center; padding: 12px 8px;">거절 시간</th>
+                        <th style="width: 12%; text-align: center; padding: 12px 8px;">거절 사유</th>
+                        <th style="width: 12%; text-align: center; padding: 12px 8px;">상태</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for session in denied_sessions %}
+                    <tr style="border-bottom: 1px solid #dee2e6;">
+                        <td style="text-align: center; padding: 10px 8px; font-family: monospace; color: #6c757d; font-size: 0.85em;">
+                            {{ session.get('session_id', 'N/A')[:16] if session.get('session_id') else 'N/A' }}...
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-weight: 500;">
+                            {{ session.get('user_id', 'N/A')[:8] if session.get('user_id') else 'N/A' }}...
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-weight: 500;">
+                            {{ session.get('resource', 'N/A') }}
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px;">
+                            <span class="chip pending"
+                                style="
+                                    display: inline-block;
+                                    padding: 4px 8px;
+                                    border-radius: 12px;
+                                    font-size: 0.8em;
+                                    font-weight: 600;
+                                    min-width: 80px;
+                                    {% if session.get('risk_level', '')|upper == 'LOW' %}background-color: #d4edda; color: #155724;
+                                    {% elif session.get('risk_level', '')|upper == 'MEDIUM' %}background-color: #fff3cd; color: #856404;
+                                    {% elif session.get('risk_level', '')|upper == 'HIGH' %}background-color: #f8d7da; color: #721c24;
+                                    {% elif session.get('risk_level', '')|upper == 'CRITICAL' %}background-color: #e6d7f3; color: #6f42c1;
+                                    {% else %}background-color: #e9ecef; color: #495057;{% endif %}">
+                                {{ session.get('risk_level', 'N/A') }} ({{ session.get('current_risk_score', 'N/A') }}/100)
+                                {% if session.get('risk_components', {}).get('keyword_analysis') %}
+                                <br><small style="color: #666; font-size: 0.7em;">
+                                    🔍 키워드: {{ session.get('risk_components', {}).get('keyword_analysis', {}).get('keyword_risk_score', 'N/A') }}점
+                                    ({{ session.get('risk_components', {}).get('keyword_analysis', {}).get('keyword_count', 0) }}개 매칭)
+                                </small>
+                                {% endif %}
+                            </span>
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-family: monospace; color: #495057;">
+                            {{ session.get('created_at', '').strftime('%m-%d %H:%M') if session.get('created_at') else 'N/A' }}
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-family: monospace; color: #495057;">
+                            {% if session.get('denied_at') %}
+                                {% if session.get('denied_at') is string %}
+                                    {{ session.get('denied_at')[:16] if session.get('denied_at') else 'N/A' }}
+                                {% else %}
+                                    {{ session.get('denied_at').strftime('%m-%d %H:%M') }}
+                                {% endif %}
+                            {% else %}
+                                N/A
+                            {% endif %}
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-size: 0.85em; color: #495057; max-width: 150px; word-wrap: break-word;">
+                            {{ session.get('denial_reason', '관리자에 의해<br>거절됨')|safe }}
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px;">
+                            <span class="chip 거절" style="display: inline-block; padding: 4px 8px; border-radius: 12px; font-size: 0.8em; font-weight: 600; background-color: #f8d7da; color: #721c24;">
+                                🔴 거절됨
+                            </span>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+        
+        {% if expired_sessions %}
+        <h4>⏰ 만료된 세션 ({{ expired_sessions|length }}개)</h4>
+        <div class="table-responsive">
+            <table class="table" style="font-size: 0.9em;">
+                <thead>
+                    <tr style="background-color: #f8f9fa;">
+                        <th style="width: 15%; text-align: center; padding: 12px 8px;">세션 ID</th>
+                        <th style="width: 12%; text-align: center; padding: 12px 8px;">사용자</th>
+                        <th style="width: 10%; text-align: center; padding: 12px 8px;">리소스</th>
+                        <th style="width: 15%; text-align: center; padding: 12px 8px;">위험도</th>
+                        <th style="width: 8%; text-align: center; padding: 12px 8px;">TTL</th>
+                        <th style="width: 12%; text-align: center; padding: 12px 8px;">생성 시간</th>
+                        <th style="width: 12%; text-align: center; padding: 12px 8px;">만료 시간</th>
+                        <th style="width: 6%; text-align: center; padding: 12px 8px;">상태</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for session in expired_sessions %}
+                    <tr style="border-bottom: 1px solid #dee2e6;">
+                        <td style="text-align: center; padding: 10px 8px; font-family: monospace; color: #6c757d; font-size: 0.85em;">
+                            {{ session.get('session_id', 'N/A')[:16] if session.get('session_id') else 'N/A' }}...
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-weight: 500;">
+                            {{ session.get('user_id', 'N/A')[:8] if session.get('user_id') else 'N/A' }}...
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-weight: 500;">
+                            {{ session.get('resource', 'N/A') }}
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px;">
+                            <span class="chip pending"
+                                style="
+                                    display: inline-block;
+                                    padding: 4px 8px;
+                                    border-radius: 12px;
+                                    font-size: 0.8em;
+                                    font-weight: 600;
+                                    min-width: 80px;
+                                    {% if session.get('risk_level', '')|upper == 'LOW' %}background-color: #d4edda; color: #155724;
+                                    {% elif session.get('risk_level', '')|upper == 'MEDIUM' %}background-color: #fff3cd; color: #856404;
+                                    {% elif session.get('risk_level', '')|upper == 'HIGH' %}background-color: #f8d7da; color: #721c24;
+                                    {% elif session.get('risk_level', '')|upper == 'CRITICAL' %}background-color: #e6d7f3; color: #6f42c1;
+                                    {% else %}background-color: #e9ecef; color: #495057;{% endif %}">
+                                {{ session.get('risk_level', 'N/A') }} ({{ session.get('current_risk_score', 'N/A') }}/100)
+                                {% if session.get('risk_components', {}).get('keyword_analysis') %}
+                                <br><small style="color: #666; font-size: 0.7em;">
+                                    🔍 키워드: {{ session.get('risk_components', {}).get('keyword_analysis', {}).get('keyword_risk_score', 'N/A') }}점
+                                    ({{ session.get('risk_components', {}).get('keyword_analysis', {}).get('keyword_count', 0) }}개 매칭)
+                                </small>
+                                {% endif %}
+                            </span>
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-weight: 600; color: #495057;">
+                            {{ session.get('ttl_minutes', 'N/A') }}분
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-family: monospace; color: #495057;">
+                            {{ session.get('created_at', '').strftime('%m-%d %H:%M') if session.get('created_at') else 'N/A' }}
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px; font-family: monospace; color: #495057;">
+                            {{ session.get('expires_at', '').strftime('%m-%d %H:%M') if session.get('expires_at') else 'N/A' }}
+                        </td>
+                        <td style="text-align: center; padding: 10px 8px;">
+                            <span class="chip pending" style="display: inline-block; padding: 4px 8px; border-radius: 12px; font-size: 0.8em; font-weight: 600; background-color: #e9ecef; color: #6c757d;">
+                                ⏰ 만료됨
+                            </span>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    <!-- 시스템 정보 -->
+    <div class="card">
+        <h3>⚙️ Zero Trust 시스템 정보</h3>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+            <div>
+                <h4>위험도 가중치 ({{ current_industry }})</h4>
+                <ul>
+                    <li>시간 위험도: {{ (current_weights.get('time_risk', 0) * 100) | int }}%</li>
+                    <li>위치 위험도: {{ (current_weights.get('location_risk', 0) * 100) | int }}%</li>
+                    <li>행동 위험도: {{ (current_weights.get('behavior_risk', 0) * 100) | int }}%</li>
+                    <li>키워드 위험도: {{ (current_weights.get('keyword_risk', 0) * 100) | int }}%</li>
+                </ul>
+            </div>
+            <div>
+                <h4>TTL 매핑</h4>
+                <ul>
+                    <li>LOW (0-29점): 4시간</li>
+                    <li>MEDIUM (30-59점): 2시간</li>
+                    <li>HIGH (60-79점): 1시간</li>
+                    <li>CRITICAL (80-100점): 15분</li>
+                </ul>
+            </div>
+        </div>
+        <div style="background: #e3f2fd; padding: 15px; border-radius: 6px; margin-top: 20px;">
+            <strong>자동 보안 조치:</strong> 70점 이상 시 MFA 요구, 95점 이상 시 접근 차단
+        </div>
+    </div>
+
+    <!-- 네비게이션 -->
+    <div style="text-align: center; margin: 30px 0;">
+        <a href="{{ url_for('request_page') }}" style="display: inline-block; padding: 12px 24px; background: #2E7D32; color: white; text-decoration: none; border-radius: 6px; margin: 5px;">🔐 새 요청</a>
+        <a href="{{ url_for('status_page') }}" style="display: inline-block; padding: 12px 24px; background: #28a745; color: white; text-decoration: none; border-radius: 6px; margin: 5px;">📊 상태 확인</a>
+        <a href="{{ url_for('admin_page') }}" style="display: inline-block; padding: 12px 24px; background: #ffc107; color: #212529; text-decoration: none; border-radius: 6px; margin: 5px;">👑 관리자</a>
+        <a href="{{ url_for('home') }}" style="display: inline-block; padding: 12px 24px; background: #6c757d; color: white; text-decoration: none; border-radius: 6px; margin: 5px;">🏠 홈으로</a>
+    </div>
+</div>
+{% endblock %}

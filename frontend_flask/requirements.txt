@@ -1,0 +1,11 @@
+flask
+requests
+python-jose
+python-dotenv
+fido2
+qrcode[pil]
+pillow
+gunicorn
+redis
+boto3
+pytz

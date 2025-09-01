@@ -1,0 +1,10 @@
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "cloud-access-control"
+resolve_s3 = true
+s3_prefix = "cloud-access-control"
+region = "ap-northeast-2"
+confirm_changeset = true
+capabilities = "CAPABILITY_NAMED_IAM"
+image_repositories = []

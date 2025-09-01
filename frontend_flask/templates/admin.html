@@ -1,0 +1,787 @@
+{% extends "base.html" %}
+{% block content %}
+
+<!-- HIGH/CRITICAL 위험도 알림 팝업 -->
+<div id="riskAlertModal" class="modal" style="display: none;">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h3>🚨 높은 위험도 권한 요청 알림</h3>
+      <span class="close">&times;</span>
+    </div>
+    <div class="modal-body">
+      <div id="alertContent">
+        <!-- 알림 내용이 여기에 동적으로 추가됩니다 -->
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-primary" onclick="viewRequest()">요청 상세보기</button>
+      <button class="btn btn-secondary" onclick="closeModal()">닫기</button>
+    </div>
+  </div>
+</div>
+
+<div class="page-section">
+  <h2 class="page-title">🔐 권한 요청 관리 (Grants)</h2>
+  {% if data and data.grants and data.grants|length > 0 %}
+    <div class="table-wrapper">
+      <table class="status-table">
+        <thead>
+          <tr>
+            <th>요청자</th>
+            <th>대상 계정</th>
+            <th>Grant ID</th>
+            <th>사유</th>
+            <th>위험도</th>
+            <th>상태</th>
+            <th>요청 시간</th>
+            <th>시작 시각</th>
+            <th>만료 시각</th>
+            <th>조기 종료</th>
+            <th>승인 / 거절</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for g in data.grants %}
+          <tr>
+            <td>{{ g.requester_name or '-' }}</td>
+            <td>{{ g.target_account or (g.principal_arn.split('/')[-1] if g.principal_arn else '-') }}</td>
+            <td>{{ g.grant_id }}</td>
+            <td class="reason">{{ g.reason }}</td>
+            <td class="risk-info">
+              {% if g.risk_info %}
+                <div class="risk-score">
+                  <span class="score {{ g.risk_info.risk_level|lower }}">{{ g.risk_info.risk_score }}/100</span>
+                  <span class="level {{ g.risk_info.risk_level|lower }}">{{ g.risk_info.risk_level }}</span>
+                </div>
+                <div class="risk-details">
+                  <small>TTL: {{ g.risk_info.ttl_minutes }}분</small>
+                  {% if g.risk_info.risk_components and g.risk_info.risk_components.keyword_analysis %}
+                    <br><small class="keyword-info">
+                      🔍 키워드: {{ g.risk_info.risk_components.keyword_analysis.matched_keywords|join(', ') }}
+                      ({{ g.risk_info.risk_components.keyword_analysis.keyword_count }}개)
+                      {% if g.risk_info.risk_components.keyword_analysis.keyword_details %}
+                        <br>📊 상세: 
+                        {% for detail in g.risk_info.risk_components.keyword_analysis.keyword_details[:3] %}
+                          {{ detail.keyword }}({{ detail.score }}점)
+                          {%- if not loop.last %}, {% endif %}
+                        {% endfor %}
+                        {% if g.risk_info.risk_components.keyword_analysis.keyword_details|length > 3 %}
+                          ...외 {{ g.risk_info.risk_components.keyword_analysis.keyword_details|length - 3 }}개
+                        {% endif %}
+                      {% endif %}
+                    </small>
+                  {% endif %}
+                </div>
+              {% else %}
+                <span class="muted">-</span>
+              {% endif %}
+            </td>
+            <td><span class="status {{ (g.status or 'pending')|lower }}">{{ g.status }}</span></td>
+            <td>{{ g.created_at or 'N/A' }}</td>
+            <td>{{ g.activated_at or "—" }}</td>
+            <td>{{ g.expires_at or "—" }}</td>
+            <td>
+              {% if g.status == "ACTIVE" %}
+                <form method="post" action="{{ url_for('admin_page') }}" style="display: inline;">
+                  <input type="hidden" name="action" value="early_terminate">
+                  <input type="hidden" name="grant_id" value="{{ g.grant_id }}">
+                  <input type="hidden" name="requester_id" value="{{ g.requester_id }}">
+                  <button type="submit" class="terminate-btn">조기 종료</button>
+                </form>
+                <form method="post" action="{{ url_for('admin_page') }}" style="display: inline;">
+                  <input type="hidden" name="action" value="extend_time">
+                  <input type="hidden" name="grant_id" value="{{ g.grant_id }}">
+                  <input type="hidden" name="user_id" value="{{ g.requester_id }}">
+                  <button type="submit" class="extend-btn" 
+                          onclick="return confirm('권한을 위험도에 따라 연장하시겠습니까?')">
+                    연장
+                  </button>
+                </form>
+              {% elif g.terminated_at %}
+                종료됨 ({{ g.terminated_at }})
+              {% else %}
+                <span class="muted">-</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if g.status == "PENDING" %}
+                <form method="post" action="{{ url_for('admin_page') }}">
+                  <input type="hidden" name="action" value="decide">
+                  <input type="hidden" name="grant_id" value="{{ g.grant_id }}">
+                  <input type="hidden" name="user_id" value="{{ g.requester_id }}">
+                  <input type="hidden" name="requester_name" value="{{ g.requester_name }}">
+                  <input type="hidden" name="target_account" value="{{ g.target_account }}">
+                  <input type="hidden" name="principal_arn" value="{{ g.principal_arn }}">
+                  <input type="hidden" name="zero_trust_session_id" value="{{ g.zero_trust_session_id or '' }}">
+                  <button type="submit" name="decision" value="APPROVE" class="approve-btn">승인</button>
+                  <button type="submit" name="decision" value="DENY" class="deny-btn">거절</button>
+                </form>
+              {% else %}
+                <span class="muted">-</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">현재 권한 요청이 없습니다.</p>
+  {% endif %}
+</div>
+
+<!-- 업계별 위험도 가중치 설정 섹션 -->
+<div class="page-section">
+  <h2 class="page-title">⚙️ Zero Trust 위험도 가중치 설정</h2>
+  
+  <div class="weight-settings">
+    <div class="current-settings">
+      <h3>현재 설정</h3>
+      <div class="setting-info">
+        <p><strong>업계 타입:</strong> <span class="industry-type">{{ industry_type or 'technology' }}</span></p>
+        <p><strong>시간 위험도:</strong> <span class="weight-value">{{ weights.time_risk|round(3) }}</span> ({{ (weights.time_risk * 100)|int }}%)</p>
+        <p><strong>위치 위험도:</strong> <span class="weight-value">{{ weights.location_risk|round(3) }}</span> ({{ (weights.location_risk * 100)|int }}%)</p>
+        <p><strong>행동 위험도:</strong> <span class="weight-value">{{ weights.behavior_risk|round(3) }}</span> ({{ (weights.behavior_risk * 100)|int }}%)</p>
+        <p><strong>키워드 위험도:</strong> <span class="weight-value">{{ weights.keyword_risk|round(3) }}</span> ({{ (weights.keyword_risk * 100)|int }}%)</p>
+      </div>
+    </div>
+    
+    <div class="weight-options">
+      <h3>업계별 가중치 변경</h3>
+      <form method="post" action="{{ url_for('admin_page') }}" class="weight-form">
+        <input type="hidden" name="action" value="update_weights">
+        
+        <div class="form-group">
+          <label for="industry_type">업계 선택:</label>
+          <select name="industry_type" id="industry_type" required>
+            <option value="technology" {% if industry_type == 'technology' %}selected{% endif %}>기술/소프트웨어 (행동 중심)</option>
+            <option value="financial" {% if industry_type == 'financial' %}selected{% endif %}>금융/은행업 (위치 중심)</option>
+            <option value="manufacturing" {% if industry_type == 'manufacturing' %}selected{% endif %}>제조업 (균형)</option>
+            <option value="healthcare" {% if industry_type == 'healthcare' %}selected{% endif %}>헬스케어 (행동+위치)</option>
+            <option value="government" {% if industry_type == 'government' %}selected{% endif %}>정부/공공기관 (균형)</option>
+            <option value="education" {% if industry_type == 'education' %}selected{% endif %}>교육 (행동 중심)</option>
+            <option value="retail" {% if industry_type == 'retail' %}selected{% endif %}>유통/서비스업 (균형)</option>
+          </select>
+        </div>
+        
+        <div class="form-group">
+          <label>가중치 설명:</label>
+          <div class="weight-description" id="weight-description">
+            <p>기술/소프트웨어 업계는 개발자의 행동 패턴을 중점적으로 분석합니다.</p>
+          </div>
+        </div>
+        
+        <button type="submit" class="update-btn">가중치 업데이트</button>
+      </form>
+    </div>
+    
+    <div class="weight-info">
+      <h3>업계별 권장 가중치</h3>
+      <div class="industry-grid">
+        <div class="industry-card">
+          <h4>기술/소프트웨어</h4>
+          <p>행동: 50% | 위치: 20% | 시간: 15% | 키워드: 15%</p>
+          <small>개발자 행동 패턴이 중요, 원격 근무 고려</small>
+        </div>
+        <div class="industry-card">
+          <h4>금융/은행업</h4>
+          <p>행동: 35% | 위치: 40% | 시간: 10% | 키워드: 15%</p>
+          <small>해외 접근 매우 민감, 위치 보안 중시</small>
+        </div>
+        <div class="industry-card">
+          <h4>제조업</h4>
+          <p>행동: 35% | 위치: 30% | 시간: 20% | 키워드: 15%</p>
+          <small>공장/사무실 구분, 교대 근무 패턴</small>
+        </div>
+        <div class="industry-card">
+          <h4>헬스케어</h4>
+          <p>행동: 40% | 위치: 30% | 시간: 15% | 키워드: 15%</p>
+          <small>의료진 행동 패턴, 병원/클리닉 위치</small>
+        </div>
+        <div class="industry-card">
+          <h4>정부/공공기관</h4>
+          <p>행동: 30% | 위치: 30% | 시간: 25% | 키워드: 15%</p>
+          <small>정해진 근무시간 중요, 모든 요소 균형</small>
+        </div>
+        <div class="industry-card">
+          <h4>교육</h4>
+          <p>행동: 45% | 위치: 25% | 시간: 15% | 키워드: 15%</p>
+          <small>학생/교직원 행동 패턴, 캠퍼스/원격 학습</small>
+        </div>
+        <div class="industry-card">
+          <h4>유통/서비스업</h4>
+          <p>행동: 40% | 위치: 25% | 시간: 20% | 키워드: 15%</p>
+          <small>매장/본사 구분, 영업시간 고려</small>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+  /* 🚩 admin.html에서만 container 제한 해제 */
+  .container {
+    max-width: none !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 100px !important;  
+    box-sizing: border-box;
+  }
+
+  .page-section {
+    width: 100%;
+    padding: 20px;
+    box-sizing: border-box;
+    background: #fff;
+  }
+  .page-title {
+    margin-bottom: 18px;
+    color: #2E7D32;
+    font-size: 20px;
+    font-weight: bold;
+  }
+
+  .table-wrapper {
+    width: 100%;
+    overflow-x: auto;
+  }
+  .status-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    table-layout: auto;
+  }
+  .status-table th {
+    background: #388E3C;
+    color: #fff;
+    padding: 12px;
+    text-align: center;
+  }
+  .status-table td {
+    padding: 10px;
+    border-bottom: 1px solid #eee;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  /* 상태 색깔 */
+  .status {
+    display: inline-block;
+    padding: 5px 10px;
+    border-radius: 8px;
+    font-weight: bold;
+    font-size: 13px;
+  }
+  .status.pending  { background: #ffeb3b; color: #333; }
+  .status.active   { background: #2E7D32; color: #fff; }
+  .status.expired  { background: #BDBDBD; color: #fff; }
+  .status.denied   { background: #f44336; color: #fff; }
+
+  /* 버튼 */
+  .approve-btn, .deny-btn, .terminate-btn {
+    padding: 6px 12px;
+    border-radius: 6px;
+    border: none;
+    cursor: pointer;
+    font-size: 13px;
+    transition: background 0.2s ease;
+  }
+  .approve-btn { background: #2E7D32; color: #fff; margin-right: 4px; }
+  .approve-btn:hover { background: #1b5e20; }
+  .deny-btn, .terminate-btn { background: #f44336; color: #fff; }
+  .deny-btn:hover, .terminate-btn:hover { background: #d32f2f; }
+  
+  /* 가중치 설정 스타일 */
+  .weight-settings {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 30px;
+    margin-top: 20px;
+  }
+  
+  .current-settings, .weight-options {
+    background: #f8f9fa;
+    padding: 20px;
+    border-radius: 8px;
+    border: 1px solid #e9ecef;
+  }
+  
+  .current-settings h3, .weight-options h3 {
+    margin-top: 0;
+    color: #2E7D32;
+    font-size: 16px;
+    margin-bottom: 15px;
+  }
+  
+  .setting-info p {
+    margin: 8px 0;
+    font-size: 14px;
+  }
+  
+  .industry-type {
+    color: #2E7D32;
+    font-weight: bold;
+  }
+  
+  .weight-value {
+    color: #1976D2;
+    font-weight: bold;
+  }
+  
+  .form-group {
+    margin-bottom: 15px;
+  }
+  
+  .form-group label {
+    display: block;
+    margin-bottom: 5px;
+    font-weight: bold;
+    color: #333;
+  }
+  
+  .form-group select {
+    width: 100%;
+    padding: 8px;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    font-size: 14px;
+  }
+  
+  .weight-description {
+    background: #fff;
+    padding: 10px;
+    border-radius: 4px;
+    border-left: 3px solid #2E7D32;
+    font-size: 13px;
+    color: #666;
+  }
+  
+  .update-btn {
+    background: #2E7D32;
+    color: #fff;
+    padding: 10px 20px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: bold;
+  }
+  
+  .update-btn:hover {
+    background: #1b5e20;
+  }
+  
+  .weight-info {
+    grid-column: 1 / -1;
+    margin-top: 20px;
+  }
+  
+  .weight-info h3 {
+    color: #2E7D32;
+    font-size: 16px;
+    margin-bottom: 15px;
+  }
+  
+  .industry-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 15px;
+  }
+  
+  .industry-card {
+    background: #fff;
+    padding: 15px;
+    border-radius: 6px;
+    border: 1px solid #e9ecef;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+  }
+  
+  .industry-card h4 {
+    margin: 0 0 8px 0;
+    color: #2E7D32;
+    font-size: 14px;
+  }
+  
+  .industry-card p {
+    margin: 5px 0;
+    font-size: 13px;
+    color: #333;
+  }
+  
+  .industry-card small {
+    color: #666;
+    font-size: 12px;
+  }
+  
+  /* 위험도 정보 스타일 */
+  .risk-info {
+    text-align: center;
+    min-width: 120px;
+  }
+  
+  .risk-score {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 5px;
+  }
+  
+  .risk-score .score {
+    font-size: 16px;
+    font-weight: bold;
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+  
+  .risk-score .level {
+    font-size: 11px;
+    padding: 2px 6px;
+    border-radius: 12px;
+    font-weight: bold;
+    text-transform: uppercase;
+  }
+  
+  .risk-details {
+    font-size: 11px;
+    color: #666;
+    line-height: 1.2;
+  }
+  
+  .keyword-info {
+    color: #007bff !important;
+    font-weight: 500;
+    background: #f8f9fa;
+    padding: 2px 6px;
+    border-radius: 4px;
+    border-left: 3px solid #007bff;
+    margin-top: 3px;
+    display: inline-block;
+  }
+  
+  /* 위험도 레벨별 색상 */
+  .score.low, .level.low {
+    background: #4CAF50;
+    color: #fff;
+  }
+  
+  .score.medium, .level.medium {
+    background: #FF9800;
+    color: #fff;
+  }
+  
+  .score.high, .level.high {
+    background: #F44336;
+    color: #fff;
+  }
+  
+  .score.critical, .level.critical {
+    background: #9C27B0;
+    color: #fff;
+  }
+  
+  .score.unknown, .level.unknown {
+    background: #9E9E9E;
+    color: #fff;
+  }
+  
+  /* 연장 버튼 스타일 */
+  .extend-btn {
+    background: #2196F3;
+    color: #fff;
+    border: none;
+    padding: 6px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    margin-left: 5px;
+  }
+  .extend-btn:hover { background: #1976D2; }
+  
+  /* 모달 팝업 스타일 */
+  .modal {
+    display: none;
+    position: fixed;
+    z-index: 1000;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    background-color: rgba(0,0,0,0.5);
+  }
+  
+  .modal-content {
+    background-color: #fefefe;
+    margin: 5% auto;
+    padding: 0;
+    border: none;
+    border-radius: 12px;
+    width: 90%;
+    max-width: 500px;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+    animation: modalSlideIn 0.3s ease-out;
+  }
+  
+  @keyframes modalSlideIn {
+    from {
+      opacity: 0;
+      transform: translateY(-50px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  
+  .modal-header {
+    background: linear-gradient(135deg, #ff6b6b, #ee5a24);
+    color: white;
+    padding: 20px;
+    border-radius: 12px 12px 0 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  
+  .modal-header h3 {
+    margin: 0;
+    font-size: 18px;
+  }
+  
+  .close {
+    color: white;
+    font-size: 28px;
+    font-weight: bold;
+    cursor: pointer;
+    line-height: 1;
+  }
+  
+  .close:hover {
+    opacity: 0.7;
+  }
+  
+  .modal-body {
+    padding: 20px;
+    max-height: 300px;
+    overflow-y: auto;
+  }
+  
+  .modal-footer {
+    padding: 15px 20px;
+    border-top: 1px solid #eee;
+    display: flex;
+    gap: 10px;
+    justify-content: flex-end;
+  }
+  
+  .alert-item {
+    background: #fff3cd;
+    border: 1px solid #ffeaa7;
+    border-radius: 8px;
+    padding: 15px;
+    margin-bottom: 10px;
+  }
+  
+  .alert-item.critical {
+    background: #f8d7da;
+    border-color: #f5c6cb;
+  }
+  
+  .alert-item.high {
+    background: #fff3cd;
+    border-color: #ffeaa7;
+  }
+  
+  .alert-title {
+    font-weight: bold;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  
+  .alert-details {
+    font-size: 14px;
+    color: #666;
+    line-height: 1.4;
+  }
+  
+  .btn {
+    padding: 8px 16px;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 500;
+  }
+  
+  .btn-primary {
+    background: #007bff;
+    color: white;
+  }
+  
+  .btn-primary:hover {
+    background: #0056b3;
+  }
+  
+  .btn-secondary {
+    background: #6c757d;
+    color: white;
+  }
+  
+  .btn-secondary:hover {
+    background: #545b62;
+  }
+</style>
+
+<script>
+// 업계 선택에 따른 설명 변경
+document.getElementById('industry_type').addEventListener('change', function() {
+  const descriptions = {
+    'technology': '기술/소프트웨어 업계는 개발자의 행동 패턴을 중점적으로 분석합니다.',
+    'financial': '금융/은행업은 위치 기반 보안이 매우 중요하며, 해외 접근을 엄격히 제한합니다.',
+    'manufacturing': '제조업은 공장과 사무실의 구분, 교대 근무 패턴을 고려합니다.',
+    'healthcare': '헬스케어는 의료진의 행동 패턴과 병원/클리닉 위치를 모두 중요시합니다.',
+    'government': '정부/공공기관은 모든 요소를 균형있게 고려하며, 정해진 근무시간을 중시합니다.',
+    'education': '교육 업계는 학생과 교직원의 행동 패턴을 중심으로 분석합니다.',
+    'retail': '유통/서비스업은 매장과 본사의 구분, 영업시간을 고려합니다.'
+  };
+  
+  const selectedIndustry = this.value;
+  const description = descriptions[selectedIndustry] || descriptions['technology'];
+  document.getElementById('weight-description').innerHTML = '<p>' + description + '</p>';
+});
+
+// 높은 위험도 권한 요청 알림 기능
+let highRiskRequests = [];
+
+// 페이지 로드 시 높은 위험도 요청 확인
+document.addEventListener('DOMContentLoaded', function() {
+  console.log('[알림 시스템] 관리자 페이지 로드 - 알림 시스템 초기화');
+  checkHighRiskRequests();
+  
+  // 30초마다 새로운 높은 위험도 요청 확인
+  setInterval(checkHighRiskRequests, 30000);
+  console.log('[알림 시스템] 30초 간격 자동 체크 시작');
+});
+
+function checkHighRiskRequests() {
+  // 현재 페이지의 권한 요청 중 HIGH/CRITICAL 위험도 확인
+  const riskCells = document.querySelectorAll('.risk-score .level');
+  const requestRows = document.querySelectorAll('tbody tr');
+  
+  console.log(`[알림 체크] 총 ${requestRows.length}개의 요청 확인 중...`);
+  
+  highRiskRequests = [];
+  
+  requestRows.forEach((row, index) => {
+    const riskLevel = riskCells[index]?.textContent;
+    const status = row.querySelector('.status')?.textContent;
+    
+    console.log(`[알림 체크] 요청 ${index + 1}: 위험도=${riskLevel}, 상태=${status}`);
+    
+    if ((riskLevel === 'HIGH' || riskLevel === 'CRITICAL') && status === 'PENDING') {
+      const requesterName = row.cells[0]?.textContent?.trim();
+      const targetAccount = row.cells[1]?.textContent?.trim();
+      const reason = row.cells[3]?.textContent?.trim();
+      const riskScore = row.querySelector('.score')?.textContent?.trim();
+      
+      console.log(`[알림 감지] 높은 위험도 요청 발견: ${requesterName} -> ${targetAccount} (${riskLevel})`);
+      
+      highRiskRequests.push({
+        requesterName,
+        targetAccount,
+        reason,
+        riskLevel,
+        riskScore
+      });
+    }
+  });
+  
+  console.log(`[알림 체크] 발견된 높은 위험도 요청: ${highRiskRequests.length}개`);
+  
+  // 새로운 높은 위험도 요청이 있으면 알림 표시
+  if (highRiskRequests.length > 0) {
+    console.log(`[알림 표시] 팝업 알림 표시 시작`);
+    showRiskAlert();
+  }
+}
+
+function showRiskAlert() {
+  const modal = document.getElementById('riskAlertModal');
+  const alertContent = document.getElementById('alertContent');
+  
+  console.log(`[알림 팝업] ${highRiskRequests.length}개의 높은 위험도 요청에 대한 팝업 표시`);
+  
+  let alertHTML = '';
+  
+  highRiskRequests.forEach((request, index) => {
+    const alertClass = request.riskLevel === 'CRITICAL' ? 'critical' : 'high';
+    const icon = request.riskLevel === 'CRITICAL' ? '🚨' : '⚠️';
+    
+    console.log(`[알림 팝업] 요청 ${index + 1}: ${request.requesterName} -> ${request.targetAccount} (${request.riskLevel})`);
+    
+    alertHTML += `
+      <div class="alert-item ${alertClass}">
+        <div class="alert-title">
+          ${icon} ${request.riskLevel} 위험도 권한 요청
+        </div>
+        <div class="alert-details">
+          <strong>요청자:</strong> ${request.requesterName}<br>
+          <strong>대상 계정:</strong> ${request.targetAccount}<br>
+          <strong>요청 사유:</strong> ${request.reason}<br>
+          <strong>위험도 점수:</strong> ${request.riskScore}
+        </div>
+      </div>
+    `;
+  });
+  
+  alertContent.innerHTML = alertHTML;
+  modal.style.display = 'block';
+  
+  console.log(`[알림 팝업] 모달 표시 완료`);
+  
+  // 브라우저 알림도 표시
+  if (Notification.permission === 'granted') {
+    console.log(`[브라우저 알림] 네이티브 알림 표시`);
+    new Notification('높은 위험도 권한 요청', {
+      body: `${highRiskRequests.length}개의 높은 위험도 권한 요청이 대기 중입니다.`,
+      icon: '/static/alert-icon.png'
+    });
+  } else {
+    console.log(`[브라우저 알림] 알림 권한 없음 (${Notification.permission})`);
+  }
+}
+
+function closeModal() {
+  document.getElementById('riskAlertModal').style.display = 'none';
+}
+
+function viewRequest() {
+  // 요청 상세보기 - 페이지 상단으로 스크롤
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  closeModal();
+}
+
+// 모달 닫기 버튼 이벤트
+document.addEventListener('DOMContentLoaded', function() {
+  const closeBtn = document.querySelector('.close');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', closeModal);
+  }
+  
+  // 모달 외부 클릭 시 닫기
+  window.addEventListener('click', function(event) {
+    const modal = document.getElementById('riskAlertModal');
+    if (event.target === modal) {
+      closeModal();
+    }
+  });
+  
+  // 브라우저 알림 권한 요청
+  if (Notification.permission === 'default') {
+    Notification.requestPermission();
+  }
+});
+</script>
+{% endblock %}

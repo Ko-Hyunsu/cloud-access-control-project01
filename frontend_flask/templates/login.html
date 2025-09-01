@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>접근 제어 시스템 - 로그인</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f4f6f9;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+        .card {
+            background: #fff;
+            padding: 40px;
+            border-radius: 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+            text-align: center;
+            width: 350px;
+        }
+        .card h1 {
+            margin-bottom: 20px;
+            font-size: 22px;
+            color: #333;
+        }
+        .btn {
+            display: inline-block;
+            background: #2E7D32;
+            color: #fff;
+            padding: 12px 20px;
+            border-radius: 8px;
+            text-decoration: none;
+            font-weight: bold;
+            transition: 0.2s;
+        }
+        .btn:hover {
+            background: #2E7D32;
+        }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h1>🔐 접근 제어 시스템</h1>
+        <p>서비스 이용을 위해 로그인 해주세요</p>
+        <a class="btn" href="{{ url_for('login') }}">Cognito 로그인</a>
+    </div>
+</body>
+</html>

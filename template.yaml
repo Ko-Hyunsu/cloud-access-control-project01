@@ -1,0 +1,440 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Serverless API for Cloud Access Control (Auth challenge & approvals)
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 30
+    MemorySize: 256
+    Tracing: Active
+    Environment:
+      Variables:
+        GRANTS_TABLE: !Ref AccessGrantsTable
+
+  Api:
+    Auth:
+      Authorizers:
+        CognitoAuth:   # Authorizer 이름
+          UserPoolArn:  arn:aws:cognito-idp:ap-northeast-2:981019652837:userpool/ap-northeast-2_OKGP3QUiO
+          Identity:
+            Header: Authorization
+      DefaultAuthorizer: CognitoAuth   # (옵션) 기본 Authorizer로 지정 가능
+
+Resources:
+  # 1) /auth/challenge/init  (POST)
+  AuthChallengeInit:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: auth_challenge_init/
+      Handler: app.handler
+      Description: Initialize authentication challenge
+      Policies:
+        - AWSLambdaBasicExecutionRole
+      Events:
+        AuthChallengeInitApi:
+          Type: Api
+          Properties:
+            Path: /auth/challenge/init
+            Method: post
+
+  # 2) /approvals/request  (POST)
+  ApprovalsRequest:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: approvals_request/
+      Handler: app.handler
+      Description: Submit an approval request
+      Policies:
+        - AWSLambdaBasicExecutionRole
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AccessGrantsTable
+      Environment:
+        Variables:
+          GRANTS_TABLE: !Ref AccessGrantsTable
+          SLACK_WEBHOOK_URL: https://hooks.slack.com/services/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
+      Events:
+        ApprovalsRequestApi:
+          Type: Api
+          Properties:
+            Path: /approvals/request
+            Method: post
+            Auth:                 # ✅ Authorizer 연결
+              Authorizer: CognitoAuth
+
+  # 3) /approvals/decide  (POST)
+  ApprovalsDecide:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: approvals_decide/
+      Handler: app.handler
+      Description: Approver decides approve/deny
+      Policies:
+        - AWSLambdaBasicExecutionRole
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AccessGrantsTable
+        - Statement:
+            Effect: Allow
+            Action:
+              - lambda:InvokeFunction
+            Resource:
+              - !GetAtt AccessToggle.Arn
+              - !GetAtt AccessRevoke.Arn
+        - Statement:
+            Effect: Allow
+            Action:
+              - scheduler:CreateSchedule
+              - scheduler:DeleteSchedule
+              - scheduler:GetSchedule
+            Resource: "*"
+        - Statement:
+            Effect: Allow
+            Action: iam:PassRole
+            Resource: !GetAtt AccessSchedulerInvokeRole.Arn
+            Condition:
+              StringEquals:
+                iam:PassedToService: scheduler.amazonaws.com    
+        - Statement:
+            Effect: Allow
+            Action:
+              - iam:GetUser
+            Resource: arn:aws:iam::*:user/*
+        - Statement:
+            Effect: Allow
+            Action:
+              - iam:GetRole
+            Resource: arn:aws:iam::*:role/*
+        - Statement:
+            Effect: Allow
+            Action:
+              - lambda:GetFunction
+            Resource:
+              - !GetAtt AccessRevoke.Arn
+              - !GetAtt AccessToggle.Arn      
+      Environment:
+        Variables:
+          TOGGLE_FN: AccessToggle
+          REVOKE_FN: AccessRevoke
+          SCHEDULER_ROLE_ARN: !GetAtt AccessSchedulerInvokeRole.Arn
+          GRANTS_TABLE: !Ref AccessGrantsTable
+          SCHEDULE_GROUP_NAME: default
+          SLACK_WEBHOOK_URL: https://hooks.slack.com/services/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
+          AWS_ACCOUNT_ID: "981019652837"
+          DEFAULT_PRINCIPAL_TYPE: "user"
+      Events:
+        ApprovalsDecideApi:
+          Type: Api
+          Properties:
+            Path: /approvals/decide
+            Method: POST
+            Auth:                 # ✅ Authorizer 연결
+              Authorizer: CognitoAuth
+
+
+  
+  ApprovalsGet:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: approvals_get/
+      Handler: app.handler
+      Description: Get approval request status by id
+      Policies:
+        - AWSLambdaBasicExecutionRole
+        - DynamoDBReadPolicy:
+            TableName: !Ref AccessGrantsTable
+      Events:
+        ApprovalsGetApi:
+          Type: Api
+          Properties:
+            Path: /approvals/{id}
+            Method: get
+
+  AccessToggleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: AccessToggleRole
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: ToggleIamTags
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: TagOnlyAccessAllowed
+                Effect: Allow
+                Action:
+                  - iam:TagUser
+                  - iam:UntagUser
+                  - iam:TagRole
+                  - iam:UntagRole
+                Resource:
+                  - arn:aws:iam::*:user/*
+                  - arn:aws:iam::*:role/*
+                Condition:
+                  ForAllValues:StringEquals:
+                    aws:TagKeys: ["AccessAllowed"]
+              - Sid: ReadTagStatus
+                Effect: Allow
+                Action:
+                  - iam:ListUserTags
+                  - iam:ListRoleTags
+                  - iam:GetUser
+                  - iam:GetRole
+                Resource:
+                  - arn:aws:iam::*:user/*
+                  - arn:aws:iam::*:role/*
+
+  AccessSchedulerInvokeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: AccessSchedulerInvokeRole
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeToggleRevoke
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource:
+                  - !GetAtt AccessToggle.Arn
+                  - !GetAtt AccessRevoke.Arn
+
+  AccessToggle:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: AccessToggle
+      CodeUri: access_toggle/
+      Handler: app.handler
+      Runtime: python3.12
+      Role: !GetAtt AccessToggleRole.Arn
+      
+  AccessRevokeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: AccessRevokeRole
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: RevokeTagPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: TagOnlyAccessAllowed
+                Effect: Allow
+                Action:
+                  - iam:TagUser
+                  - iam:UntagUser
+                  - iam:TagRole
+                  - iam:UntagRole
+                Resource:
+                  - arn:aws:iam::*:user/*
+                  - arn:aws:iam::*:role/*
+                Condition:
+                  ForAllValues:StringEquals:
+                    aws:TagKeys: ["AccessAllowed"]
+              - Sid: DeleteOwnRevokeSchedules           
+                Effect: Allow
+                Action: scheduler:DeleteSchedule
+                Resource: !Sub arn:aws:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/*    
+              - Sid: UpdateGrantStatus
+                Effect: Allow
+                Action:
+                  - dynamodb:UpdateItem
+                  - dynamodb:GetItem
+                Resource: !GetAtt AccessGrantsTable.Arn
+
+  AccessRevoke:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: AccessRevoke
+      CodeUri: access_revoke/
+      Handler: app.handler
+      Runtime: python3.12
+      Role: !GetAtt AccessRevokeRole.Arn
+
+  AccessGrantsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: AccessGrants
+      BillingMode: PAY_PER_REQUEST   # 온디맨드 과금 (RCU/WCU 관리 불필요)
+      SSESpecification:              # 서버측 암호화(기본 KMS/암호화)
+        SSEEnabled: true
+      # 필요 필드만 선언: 파티션/정렬키 + GSI 키
+      AttributeDefinitions:
+        - AttributeName: pk          # USER#<user_id>
+          AttributeType: S
+        - AttributeName: sk          # GRANT#<grant_id>
+          AttributeType: S
+        - AttributeName: status      # GSI 해시 키
+          AttributeType: S
+        - AttributeName: expires_at  # GSI 정렬 키 (ISO8601 문자열 권장)
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+
+      # 활성/만료 조회를 위한 GSI (status + expires_at)
+      GlobalSecondaryIndexes:
+        - IndexName: GSI_StatusExpires
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: expires_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+      # 선택: 포인트인타임 복구 (원하면 true로 바꾸기)
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+
+    DeletionPolicy: Retain   # 스택 삭제 시 테이블 보존(원치 않으면 제거/수정)
+    UpdateReplacePolicy: Retain
+
+
+    
+  EarlyTerminateFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: EarlyTerminate
+      CodeUri: early_terminate/
+      Handler: app.lambda_handler
+      Runtime: python3.12
+      Timeout: 30
+      Environment:
+        Variables:
+          TABLE_NAME: AccessGrants
+          ALERT_SNS_ARN: !Ref HighRiskAlertTopic
+          SLACK_WEBHOOK_SECRET_NAME: slack/webhook/url   # (선택) Secrets Manager 키
+          SCHEDULE_GROUP_NAME: default
+          SLACK_WEBHOOK_URL: https://hooks.slack.com/services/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
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: AccessGrants
+        - Statement:
+            Effect: Allow
+            Action:
+              - events:ListTargetsByRule
+              - events:RemoveTargets
+              - events:DeleteRule
+              - events:DescribeRule
+            Resource: arn:aws:events:*:*:rule/*
+        - Statement:
+            Effect: Allow
+            Action:
+              - scheduler:DeleteSchedule
+              - scheduler:GetSchedule
+              - scheduler:ListSchedules   # (선택) 진단용
+            Resource: arn:aws:scheduler:*:*:schedule/*/*
+        - Statement:
+            Effect: Allow
+            Action:
+              - iam:TagUser
+              - iam:UntagUser
+              - iam:TagRole
+              - iam:UntagRole
+              - iam:ListUserTags
+              - iam:ListRoleTags
+              - iam:GetUser
+              - iam:GetRole
+            Resource: "*"  # 최소권한으로 좁히면 더 좋음(해당 사용자/역할 ARN)
+        - Statement:
+            Effect: Allow
+            Action: sns:Publish
+            Resource: "*"
+        - Statement:
+            Effect: Allow
+            Action: secretsmanager:GetSecretValue
+            Resource: "*"  # (선택) Slack Webhook을 Secrets Manager에 둔 경우
+      Events:
+        EarlyTerminateApi:
+          Type: Api
+          Properties:
+            Path: /access/terminate/early
+            Method: POST
+    
+  StatusMyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: AccessStatusMy
+      CodeUri: status_my/
+      Handler: app.lambda_handler
+      Description: Get all requests & grants for the current user
+      Policies:
+        - AWSLambdaBasicExecutionRole
+        - DynamoDBReadPolicy:
+            TableName: !Ref AccessGrantsTable
+      Events:
+        StatusMyApi:
+          Type: Api
+          Properties:
+            Path: /status/my
+            Method: get
+            Auth:                 # ✅ Authorizer 연결
+              Authorizer: CognitoAuth
+  
+  ApprovalsAll:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: approvals_all/
+      Handler: app.handler
+      Runtime: python3.12
+      Timeout: 30
+      MemorySize: 256
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref AccessGrantsTable
+      Environment:
+        Variables:
+          GRANTS_TABLE: !Ref AccessGrantsTable
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            Path: /approvals/all
+            Method: get
+            Auth:                 # ✅ 여기도 Authorizer 붙여야 함
+              Authorizer: CognitoAuth
+
+  HighRiskAlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: HighRiskAlerts
+
+Outputs:
+  ApiUrl:
+    Description: "Invoke URL base (local은 127.0.0.1:3000)"
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod"
+
+  AccessGrantsTableName:
+    Description: Name of the DynamoDB table for access grants
+    Value: !Ref AccessGrantsTable
+    Export:
+      Name: AccessGrantsTableName
+
+  AccessGrantsTableArn:
+    Description: ARN of the DynamoDB table for access grants
+    Value: !GetAtt AccessGrantsTable.Arn
+    Export:
+      Name: AccessGrantsTableArn

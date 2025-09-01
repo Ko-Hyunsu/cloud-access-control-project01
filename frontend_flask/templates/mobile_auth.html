@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>모바일 보안 인증</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        
+        .auth-container {
+            background: white;
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+            max-width: 400px;
+            width: 100%;
+            text-align: center;
+        }
+        
+        .logo {
+            width: 80px;
+            height: 80px;
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            border-radius: 50%;
+            margin: 0 auto 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 24px;
+            font-weight: bold;
+        }
+        
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 24px;
+        }
+        
+        .risk-badge {
+            display: inline-block;
+            background: #ff6b6b;
+            color: white;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-size: 14px;
+            font-weight: bold;
+            margin-bottom: 20px;
+        }
+        
+        .risk-badge.high { background: #ff6b6b; }
+        .risk-badge.medium { background: #feca57; }
+        
+        .auth-steps {
+            margin-top: 30px;
+        }
+        
+        .step {
+            display: none;
+            animation: fadeIn 0.5s ease-in;
+        }
+        
+        .step.active {
+            display: block;
+        }
+        
+        .step h3 {
+            color: #333;
+            margin-bottom: 15px;
+            font-size: 18px;
+        }
+        
+        .step p {
+            color: #666;
+            margin-bottom: 20px;
+            line-height: 1.5;
+        }
+        
+        input[type="text"] {
+            width: 100%;
+            padding: 15px;
+            border: 2px solid #e1e5e9;
+            border-radius: 10px;
+            font-size: 16px;
+            margin-bottom: 20px;
+            transition: border-color 0.3s ease;
+        }
+        
+        input[type="text"]:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+        
+        button {
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            border-radius: 25px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            width: 100%;
+            margin-bottom: 15px;
+        }
+        
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px rgba(102, 126, 234, 0.3);
+        }
+        
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+        
+        .fingerprint-btn {
+            background: linear-gradient(45deg, #4CAF50, #45a049);
+            font-size: 18px;
+            padding: 20px 30px;
+        }
+        
+        .status {
+            margin-top: 15px;
+            padding: 15px;
+            border-radius: 10px;
+            font-weight: bold;
+        }
+        
+        .status.success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        
+        .status.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        
+        .status.info {
+            background: #d1ecf1;
+            color: #0c5460;
+            border: 1px solid #bee5eb;
+        }
+        
+        .progress-bar {
+            width: 100%;
+            height: 4px;
+            background: #e1e5e9;
+            border-radius: 2px;
+            margin: 20px 0;
+            overflow: hidden;
+        }
+        
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            width: 0%;
+            transition: width 0.5s ease;
+        }
+        
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        
+        .step-indicator {
+            display: flex;
+            justify-content: center;
+            margin-bottom: 30px;
+        }
+        
+        .step-dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #e1e5e9;
+            margin: 0 5px;
+            transition: all 0.3s ease;
+        }
+        
+        .step-dot.active {
+            background: #667eea;
+            transform: scale(1.2);
+        }
+        
+        .step-dot.completed {
+            background: #4CAF50;
+        }
+    </style>
+</head>
+<body>
+    <div class="auth-container">
+        <div class="logo">🔒</div>
+        <h1>보안 인증</h1>
+        <div class="risk-badge {{ 'high' if risk_level == 'HIGH' else 'medium' }}">
+            위험도 {{ risk_level }}
+        </div>
+        <p>권한 요청을 위해 추가 인증이 필요합니다.</p>
+        
+        <div class="step-indicator">
+            <div class="step-dot" id="dot1"></div>
+            <div class="step-dot" id="dot2"></div>
+            <div class="step-dot" id="dot3"></div>
+        </div>
+        
+        <div class="progress-bar">
+            <div class="progress-fill" id="progress-fill"></div>
+        </div>
+        
+        <div class="auth-steps">
+            <!-- 1단계: 사용자 확인 -->
+            <div class="step active" id="step1">
+                <h3>1단계: 사용자 확인</h3>
+                <p>권한을 요청한 사용자명을 입력하세요</p>
+                <input type="text" id="username" placeholder="사용자명" value="{{ user_id }}">
+                <button onclick="verifyUser()">사용자 확인</button>
+            </div>
+            
+            <!-- 2단계: 지문인식 -->
+            <div class="step" id="step2">
+                <h3>2단계: 지문인식</h3>
+                <p>지문을 스캔하여 본인 확인을 완료하세요</p>
+                <button onclick="startFingerprintAuth()" class="fingerprint-btn">
+                    👆 지문 스캔 시작
+                </button>
+                <div id="fingerprint-status"></div>
+            </div>
+            
+            <!-- 3단계: 권한 승인 -->
+            <div class="step" id="step3">
+                <h3>3단계: 권한 승인</h3>
+                <div id="approval-status"></div>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        let currentStep = 1;
+        let authToken = '{{ auth_token }}';
+        let requestId = '{{ request_id }}';
+        
+        // 초기화
+        document.addEventListener('DOMContentLoaded', function() {
+            updateStepIndicator();
+            updateProgress();
+        });
+        
+        function updateStepIndicator() {
+            for (let i = 1; i <= 3; i++) {
+                const dot = document.getElementById(`dot${i}`);
+                if (i < currentStep) {
+                    dot.classList.add('completed');
+                    dot.classList.remove('active');
+                } else if (i === currentStep) {
+                    dot.classList.add('active');
+                    dot.classList.remove('completed');
+                } else {
+                    dot.classList.remove('active', 'completed');
+                }
+            }
+        }
+        
+        function updateProgress() {
+            const progress = ((currentStep - 1) / 2) * 100;
+            document.getElementById('progress-fill').style.width = progress + '%';
+        }
+        
+        async function verifyUser() {
+            const username = document.getElementById('username').value.trim();
+            if (!username) {
+                showStatus('사용자명을 입력해주세요.', 'error');
+                return;
+            }
+            
+            try {
+                const response = await fetch('/mobile-auth/verify-user', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        username: username,
+                        auth_token: authToken
+                    })
+                });
+                
+                if (response.ok) {
+                    showStep(2);
+                } else {
+                    const error = await response.json();
+                    showStatus(error.error || '사용자 확인에 실패했습니다.', 'error');
+                }
+            } catch (error) {
+                console.error('Error:', error);
+                showStatus('네트워크 오류가 발생했습니다.', 'error');
+            }
+        }
+        
+        async function startFingerprintAuth() {
+            try {
+                showStatus('지문인식을 시작합니다...', 'info');
+                
+                // WebAuthn 지문인식 시작
+                const response = await fetch('/mobile-auth/fingerprint/begin', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({auth_token: authToken})
+                });
+                
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.error || '지문인식 시작에 실패했습니다.');
+                }
+                
+                const options = await response.json();
+                
+                // 브라우저 지문인식 API 호출
+                const credential = await navigator.credentials.get({
+                    publicKey: options.publicKey
+                });
+                
+                // 인증 완료
+                await completeFingerprintAuth(credential);
+                
+            } catch (error) {
+                console.error('Error:', error);
+                showStatus('지문인식 실패: ' + error.message, 'error');
+            }
+        }
+        
+        async function completeFingerprintAuth(credential) {
+            try {
+                showStatus('지문인식을 처리하고 있습니다...', 'info');
+                
+                const response = await fetch('/mobile-auth/fingerprint/complete', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/cbor'},
+                    body: CBOR.encode({
+                        credentialId: credential.id,
+                        clientDataJSON: credential.response.clientDataJSON,
+                        authenticatorData: credential.response.authenticatorData,
+                        signature: credential.response.signature
+                    })
+                });
+                
+                if (response.ok) {
+                    showStep(3);
+                    showStatus('✅ 지문인식 성공! 권한이 승인되었습니다.', 'success');
+                    
+                    // PC에 승인 완료 알림
+                    await notifyPCAuthComplete();
+                } else {
+                    const error = await response.json();
+                    throw new Error(error.error || '지문인식에 실패했습니다.');
+                }
+            } catch (error) {
+                console.error('Error:', error);
+                showStatus('지문인식 완료 실패: ' + error.message, 'error');
+            }
+        }
+        
+        async function notifyPCAuthComplete() {
+            try {
+                await fetch('/mobile-auth/notify-complete', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({auth_token: authToken})
+                });
+            } catch (error) {
+                console.error('알림 전송 실패:', error);
+            }
+        }
+        
+        function showStep(stepNumber) {
+            // 모든 단계 숨기기
+            document.querySelectorAll('.step').forEach(step => {
+                step.classList.remove('active');
+            });
+            
+            // 현재 단계만 표시
+            document.getElementById(`step${stepNumber}`).classList.add('active');
+            currentStep = stepNumber;
+            
+            // UI 업데이트
+            updateStepIndicator();
+            updateProgress();
+        }
+        
+        function showStatus(message, type) {
+            const statusDiv = document.getElementById('fingerprint-status');
+            if (statusDiv) {
+                statusDiv.innerHTML = `<div class="status ${type}">${message}</div>`;
+            }
+        }
+        
+        // CBOR 라이브러리 로드
+        function loadCBOR() {
+            return new Promise((resolve, reject) => {
+                if (window.CBOR) {
+                    resolve(window.CBOR);
+                    return;
+                }
+                
+                const script = document.createElement('script');
+                script.src = 'https://unpkg.com/cbor-js@0.1.0/cbor.js';
+                script.onload = () => resolve(window.CBOR);
+                script.onerror = () => reject(new Error('CBOR 라이브러리 로드 실패'));
+                document.head.appendChild(script);
+            });
+        }
+        
+        // 페이지 로드 시 CBOR 라이브러리 로드
+        loadCBOR().catch(error => {
+            console.error('CBOR 라이브러리 로드 실패:', error);
+        });
+    </script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+[Unit]
+Description=Cloud Access Control Gunicorn Service
+After=network.target
+
+[Service]
+Type=notify
+User=www-data
+Group=www-data
+RuntimeDirectory=gunicorn
+WorkingDirectory=/var/www/cloud-access-control/frontend_flask
+Environment="PATH=/var/www/cloud-access-control/venv/bin"
+ExecStart=/var/www/cloud-access-control/venv/bin/gunicorn --config gunicorn.conf.py flask_web:app
+ExecReload=/bin/kill -s HUP $MAINPID
+KillMode=mixed
+TimeoutStopSec=5
+PrivateTmp=true
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
